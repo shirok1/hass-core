@@ -1,10 +1,11 @@
-"""Exercise coordinate setup through HA's public flow manager."""
+"""Exercise location setup through HA's public flow manager."""
 
 from dataclasses import replace
 from unittest.mock import MagicMock
 
 import pytest
 from pytest_homeassistant.common import MockConfigEntry
+from syrupy.assertion import SnapshotAssertion
 from xiaomi_weather import Location, XiaomiWeatherError
 
 from homeassistant.components.xiaomi_weather.const import DOMAIN
@@ -34,8 +35,11 @@ async def test_setup(
     result = await hass.config_entries.flow.async_init(
         DOMAIN, context={"source": SOURCE_USER}
     )
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], {"next_step_id": "coordinates"}
+    )
     assert result["type"] is FlowResultType.FORM
-    assert result["step_id"] == "user"
+    assert result["step_id"] == "coordinates"
     assert result["data_schema"] is not None
     schema = result["data_schema"].schema
     assert set(schema) == {"location"}
@@ -97,9 +101,12 @@ async def test_lookup_error_retry(
         DOMAIN, context={"source": SOURCE_USER}
     )
     result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], {"next_step_id": "coordinates"}
+    )
+    result = await hass.config_entries.flow.async_configure(
         result["flow_id"], {"location": COORDINATES}
     )
-    assert result["step_id"] == "user"
+    assert result["step_id"] == "coordinates"
     assert result["errors"] == {"base": error}
     assert result["data_schema"] is not None
     assert {
@@ -126,6 +133,9 @@ async def test_weather_error_retry(hass: HomeAssistant, client: MagicMock) -> No
         DOMAIN, context={"source": SOURCE_USER}
     )
     result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], {"next_step_id": "coordinates"}
+    )
+    result = await hass.config_entries.flow.async_configure(
         result["flow_id"], {"location": COORDINATES}
     )
     assert result["step_id"] == "confirm"
@@ -148,6 +158,9 @@ async def test_multiple_matches(hass: HomeAssistant, client: MagicMock) -> None:
     client.locate.return_value = [BEIJING, CHAOYANG]
     result = await hass.config_entries.flow.async_init(
         DOMAIN, context={"source": SOURCE_USER}
+    )
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], {"next_step_id": "coordinates"}
     )
     result = await hass.config_entries.flow.async_configure(
         result["flow_id"], {"location": COORDINATES}
@@ -184,16 +197,35 @@ async def test_multiple_matches(hass: HomeAssistant, client: MagicMock) -> None:
     await hass.async_block_till_done()
 
 
+@pytest.mark.parametrize(
+    ("step_id", "user_input", "method"),
+    [
+        pytest.param("coordinates", {"location": COORDINATES}, "locate", id="map"),
+        pytest.param("zone", {"zone": "zone.work"}, "locate", id="zone"),
+        pytest.param("search", {"city_name": "北京"}, "search", id="search"),
+        pytest.param("city_id", {"city_id": "101010100"}, "get_city", id="city-id"),
+    ],
+)
 async def test_duplicate(
-    hass: HomeAssistant, client: MagicMock, entry: MockConfigEntry
+    hass: HomeAssistant,
+    client: MagicMock,
+    entry: MockConfigEntry,
+    step_id: str,
+    user_input: dict[str, str | dict[str, float]],
+    method: str,
 ) -> None:
     """Reject a city that is already configured before fetching weather."""
     entry.add_to_hass(hass)
+    hass.states.async_set("zone.work", "0", COORDINATES)
+    getattr(client, method).return_value = [BEIJING]
     result = await hass.config_entries.flow.async_init(
         DOMAIN, context={"source": SOURCE_USER}
     )
     result = await hass.config_entries.flow.async_configure(
-        result["flow_id"], {"location": COORDINATES}
+        result["flow_id"], {"next_step_id": step_id}
+    )
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], user_input
     )
     assert result["type"] is FlowResultType.ABORT
     assert result["reason"] == "already_configured"
@@ -209,6 +241,9 @@ async def test_duplicate_during_selection(
     client.locate.return_value = [BEIJING, CHAOYANG]
     result = await hass.config_entries.flow.async_init(
         DOMAIN, context={"source": SOURCE_USER}
+    )
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], {"next_step_id": "coordinates"}
     )
     result = await hass.config_entries.flow.async_configure(
         result["flow_id"], {"location": COORDINATES}
@@ -229,6 +264,9 @@ async def test_duplicate_during_confirmation(
     """Recheck duplicates when another entry is added during confirmation."""
     result = await hass.config_entries.flow.async_init(
         DOMAIN, context={"source": SOURCE_USER}
+    )
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], {"next_step_id": "coordinates"}
     )
     result = await hass.config_entries.flow.async_configure(
         result["flow_id"], {"location": COORDINATES}
@@ -256,6 +294,9 @@ async def test_unsupported_current_temperature(
         DOMAIN, context={"source": SOURCE_USER}
     )
     result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], {"next_step_id": "coordinates"}
+    )
+    result = await hass.config_entries.flow.async_configure(
         result["flow_id"], {"location": COORDINATES}
     )
     result = await hass.config_entries.flow.async_configure(result["flow_id"], {})
@@ -266,4 +307,332 @@ async def test_unsupported_current_temperature(
     client.get_weather.return_value = data
     result = await hass.config_entries.flow.async_configure(result["flow_id"], {})
     assert result["type"] is FlowResultType.CREATE_ENTRY
+    await hass.async_block_till_done()
+
+
+async def test_source_menu(hass: HomeAssistant, client: MagicMock) -> None:
+    """Offer all four location sources without making a request."""
+    result = await hass.config_entries.flow.async_init(
+        DOMAIN, context={"source": SOURCE_USER}
+    )
+    assert result["type"] is FlowResultType.MENU
+    assert result["menu_options"] == ["coordinates", "zone", "search", "city_id"]
+    client.locate.assert_not_awaited()
+    client.search.assert_not_awaited()
+    client.get_city.assert_not_awaited()
+
+
+@pytest.mark.parametrize(
+    ("step_id", "user_input", "method", "args", "coordinates"),
+    [
+        pytest.param(
+            "zone",
+            {"zone": "zone.work"},
+            "locate",
+            (30.0, 120.0),
+            {"latitude": 30.0, "longitude": 120.0},
+            id="zone",
+        ),
+        pytest.param(
+            "search",
+            {"city_name": "北京"},
+            "search",
+            ("北京",),
+            COORDINATES,
+            id="search",
+        ),
+        pytest.param(
+            "city_id",
+            {"city_id": "101010100"},
+            "get_city",
+            ("101010100",),
+            COORDINATES,
+            id="city-id",
+        ),
+        pytest.param(
+            "city_id",
+            {"city_id": " weathercn:101010100 "},
+            "get_city",
+            ("101010100",),
+            COORDINATES,
+            id="prefixed-city-id",
+        ),
+    ],
+)
+async def test_location_sources(
+    hass: HomeAssistant,
+    client: MagicMock,
+    step_id: str,
+    user_input: dict[str, str],
+    method: str,
+    args: tuple[str | float, ...],
+    coordinates: dict[str, float],
+    snapshot: SnapshotAssertion,
+) -> None:
+    """Resolve each source and keep the city identity and selected coordinates."""
+    hass.states.async_set("zone.work", "0", {"latitude": 30.0, "longitude": 120.0})
+    getattr(client, method).return_value = [BEIJING]
+    result = await hass.config_entries.flow.async_init(
+        DOMAIN, context={"source": SOURCE_USER}
+    )
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], {"next_step_id": step_id}
+    )
+    assert result["step_id"] == step_id
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], user_input
+    )
+    assert result["step_id"] == "confirm"
+    assert result["description_placeholders"] == snapshot
+    client.get_weather.assert_not_awaited()
+    hass.states.async_set("zone.work", "0", {"latitude": 31.0, "longitude": 121.0})
+    result = await hass.config_entries.flow.async_configure(result["flow_id"], {})
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert result["data"] == {"name": "北京市", "city_id": "101010100", **coordinates}
+    assert result["result"].unique_id == "101010100"
+    getattr(client, method).assert_awaited_once_with(*args)
+    client.get_weather.assert_any_await(
+        "101010100", coordinates["latitude"], coordinates["longitude"]
+    )
+    await hass.async_block_till_done()
+
+
+@pytest.mark.parametrize(
+    ("step_id", "user_input", "method", "failure", "error"),
+    [
+        pytest.param(
+            "zone",
+            {"zone": "zone.work"},
+            "locate",
+            XiaomiWeatherError,
+            "lookup_failed",
+            id="zone-failure",
+        ),
+        pytest.param(
+            "search",
+            {"city_name": "北京"},
+            "search",
+            XiaomiWeatherError,
+            "lookup_failed",
+            id="search-failure",
+        ),
+        pytest.param(
+            "city_id",
+            {"city_id": "101010100"},
+            "get_city",
+            XiaomiWeatherError,
+            "lookup_failed",
+            id="city-id-failure",
+        ),
+        pytest.param(
+            "search",
+            {"city_name": "missing"},
+            "search",
+            None,
+            "city_not_found",
+            id="search-empty",
+        ),
+        pytest.param(
+            "city_id",
+            {"city_id": "101999999"},
+            "get_city",
+            None,
+            "city_not_found",
+            id="city-id-empty",
+        ),
+        pytest.param(
+            "search",
+            {"city_name": " "},
+            "search",
+            ValueError,
+            "invalid_search",
+            id="blank-name",
+        ),
+        pytest.param(
+            "city_id",
+            {"city_id": "invalid"},
+            "get_city",
+            ValueError,
+            "invalid_city_id",
+            id="invalid-city-id",
+        ),
+    ],
+)
+async def test_source_error_retry(
+    hass: HomeAssistant,
+    client: MagicMock,
+    step_id: str,
+    user_input: dict[str, str],
+    method: str,
+    failure: type[Exception] | None,
+    error: str,
+) -> None:
+    """Keep input on lookup errors and let the user correct it."""
+    hass.states.async_set("zone.work", "0", COORDINATES)
+    lookup = getattr(client, method)
+    lookup.return_value = []
+    lookup.side_effect = failure
+    result = await hass.config_entries.flow.async_init(
+        DOMAIN, context={"source": SOURCE_USER}
+    )
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], {"next_step_id": step_id}
+    )
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], user_input
+    )
+    assert result["step_id"] == step_id
+    assert result["errors"] == {"base": error}
+    assert {
+        key.schema: key.description["suggested_value"]
+        for key in result["data_schema"].schema
+    } == user_input
+    client.get_weather.assert_not_awaited()
+    lookup.return_value = [BEIJING]
+    lookup.side_effect = None
+    user_input = {
+        "zone": {"zone": "zone.work"},
+        "search": {"city_name": "北京"},
+        "city_id": {"city_id": "101010100"},
+    }[step_id]
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], user_input
+    )
+    assert result["step_id"] == "confirm"
+
+    result = await hass.config_entries.flow.async_configure(result["flow_id"], {})
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    await hass.async_block_till_done()
+
+
+@pytest.mark.parametrize(
+    "attributes",
+    [
+        pytest.param({}, id="missing-coordinates"),
+        pytest.param({"latitude": 91, "longitude": 116}, id="invalid-latitude"),
+        pytest.param({"latitude": 39, "longitude": 181}, id="invalid-longitude"),
+    ],
+)
+async def test_invalid_zone(
+    hass: HomeAssistant,
+    client: MagicMock,
+    attributes: dict[str, float],
+) -> None:
+    """Reject unusable zone coordinates before requesting a city."""
+    hass.states.async_set("zone.work", "0", attributes)
+    result = await hass.config_entries.flow.async_init(
+        DOMAIN, context={"source": SOURCE_USER}
+    )
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], {"next_step_id": "zone"}
+    )
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], {"zone": "zone.work"}
+    )
+    assert result["errors"] == {"zone": "invalid_zone"}
+    client.locate.assert_not_awaited()
+
+    hass.states.async_set("zone.work", "0", COORDINATES)
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], {"zone": "zone.work"}
+    )
+    assert result["step_id"] == "confirm"
+    result = await hass.config_entries.flow.async_configure(result["flow_id"], {})
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    await hass.async_block_till_done()
+
+
+async def test_removed_zone(hass: HomeAssistant, client: MagicMock) -> None:
+    """Handle a zone removed after the form was displayed."""
+    hass.states.async_set("zone.work", "0", COORDINATES)
+    result = await hass.config_entries.flow.async_init(
+        DOMAIN, context={"source": SOURCE_USER}
+    )
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], {"next_step_id": "zone"}
+    )
+    hass.states.async_remove("zone.work")
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], {"zone": "zone.work"}
+    )
+    assert result["errors"] == {"zone": "invalid_zone"}
+    client.locate.assert_not_awaited()
+
+    hass.states.async_set("zone.work", "0", COORDINATES)
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], {"zone": "zone.work"}
+    )
+    assert result["step_id"] == "confirm"
+    result = await hass.config_entries.flow.async_configure(result["flow_id"], {})
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    await hass.async_block_till_done()
+
+
+@pytest.mark.parametrize(
+    ("latitude", "longitude"),
+    [
+        pytest.param(None, 116.4, id="missing-latitude"),
+        pytest.param(39.9, None, id="missing-longitude"),
+        pytest.param(91, 116.4, id="out-of-range-latitude"),
+        pytest.param(39.9, 181, id="out-of-range-longitude"),
+    ],
+)
+async def test_invalid_city_coordinates(
+    hass: HomeAssistant,
+    client: MagicMock,
+    latitude: float | None,
+    longitude: float | None,
+) -> None:
+    """Do not fetch weather using incomplete city metadata."""
+    client.search.return_value = [
+        replace(BEIJING, latitude=latitude, longitude=longitude)
+    ]
+    result = await hass.config_entries.flow.async_init(
+        DOMAIN, context={"source": SOURCE_USER}
+    )
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], {"next_step_id": "search"}
+    )
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], {"city_name": "北京"}
+    )
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "invalid_location"
+    client.get_weather.assert_not_awaited()
+
+
+async def test_search_selection(hass: HomeAssistant, client: MagicMock) -> None:
+    """Use the selected city's coordinates and retain them across weather retries."""
+    client.search.return_value = [
+        BEIJING,
+        replace(CHAOYANG, latitude=40.0, longitude=117.0),
+    ]
+    result = await hass.config_entries.flow.async_init(
+        DOMAIN, context={"source": SOURCE_USER}
+    )
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], {"next_step_id": "search"}
+    )
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], {"city_name": "北京"}
+    )
+    assert result["step_id"] == "city"
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], {"city_id": "101010300"}
+    )
+    assert result["step_id"] == "confirm"
+    client.get_weather.side_effect = XiaomiWeatherError
+    result = await hass.config_entries.flow.async_configure(result["flow_id"], {})
+    assert result["errors"] == {"base": "cannot_connect"}
+    client.get_weather.side_effect = None
+    result = await hass.config_entries.flow.async_configure(result["flow_id"], {})
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert result["data"] == {
+        "name": "朝阳区",
+        "city_id": "101010300",
+        "latitude": 40.0,
+        "longitude": 117.0,
+    }
+    client.get_weather.assert_any_await("101010300", 40.0, 117.0)
+    client.search.assert_awaited_once_with("北京")
     await hass.async_block_till_done()

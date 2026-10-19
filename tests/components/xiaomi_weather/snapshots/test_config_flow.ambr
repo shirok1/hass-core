@@ -1,0 +1,33 @@
+# serializer version: 1
+# name: test_location_sources[city-id]
+  dict({
+    'city_id': '101010100',
+    'city_name': '北京市',
+    'latitude': '39.9',
+    'longitude': '116.4',
+  })
+# ---
+# name: test_location_sources[prefixed-city-id]
+  dict({
+    'city_id': '101010100',
+    'city_name': '北京市',
+    'latitude': '39.9',
+    'longitude': '116.4',
+  })
+# ---
+# name: test_location_sources[search]
+  dict({
+    'city_id': '101010100',
+    'city_name': '北京市',
+    'latitude': '39.9',
+    'longitude': '116.4',
+  })
+# ---
+# name: test_location_sources[zone]
+  dict({
+    'city_id': '101010100',
+    'city_name': '北京市',
+    'latitude': '30.0',
+    'longitude': '120.0',
+  })
+# ---

@@ -4,6 +4,7 @@ from datetime import timedelta
 
 DOMAIN = "xiaomi_weather"
 CONF_CITY_ID = "city_id"
+CONF_CITY_NAME = "city_name"
 UPDATE_INTERVAL = timedelta(minutes=15)
 
 CONDITIONS = {

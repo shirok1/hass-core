@@ -1,11 +1,15 @@
 {
   "config": {
     "abort": {
-      "already_configured": "This city is already configured."
+      "already_configured": "This city is already configured.",
+      "invalid_location": "The city returned invalid or missing coordinates. Try selecting its location on the map."
     },
     "error": {
       "cannot_connect": "Unable to fetch weather right now. Please try again.",
-      "city_not_found": "No supported mainland China city found at these coordinates.",
+      "city_not_found": "No supported mainland China city found. Try another location or search.",
+      "invalid_city_id": "Enter a nine-digit city ID starting with 101, optionally prefixed with weathercn:.",
+      "invalid_search": "Enter a city name.",
+      "invalid_zone": "The zone is no longer available or has invalid coordinates.",
       "lookup_failed": "Unable to look up the city right now. Your inputs have been kept; please try again."
     },
     "step": {
@@ -16,14 +20,24 @@
         "data_description": {
           "city_id": "Choose the matching city after checking its region and city code."
         },
-        "description": "Multiple cities match these coordinates. Select the city to use for weather data.",
+        "description": "Multiple cities match. Select the city to use for weather data.",
         "title": "Choose a city"
+      },
+      "city_id": {
+        "data": {
+          "city_id": "City ID"
+        },
+        "data_description": {
+          "city_id": "Enter a nine-digit ID starting with 101. The weathercn: prefix is optional."
+        },
+        "description": "Enter a mainland China weather city ID, such as 101010100 or weathercn:101010100. The city coordinates will be used.",
+        "title": "Look up a city ID"
       },
       "confirm": {
         "description": "City: {city_name}\n\nCity code: {city_id}\n\nLatitude: {latitude}\n\nLongitude: {longitude}\n\nSubmitting will verify weather access and save this location.",
         "title": "Review location"
       },
-      "user": {
+      "coordinates": {
         "data": {
           "location": "Location"
         },
@@ -32,6 +46,35 @@
         },
         "description": "Select a location in mainland China. A city will be matched automatically.",
         "title": "Choose a location"
+      },
+      "search": {
+        "data": {
+          "city_name": "City name"
+        },
+        "data_description": {
+          "city_name": "Enter a city name, such as 北京."
+        },
+        "description": "Enter a city name in mainland China. You can choose from matching cities before saving.",
+        "title": "Search for a city"
+      },
+      "user": {
+        "menu_options": {
+          "city_id": "Enter a city ID",
+          "coordinates": "Select on map",
+          "search": "Search by city name",
+          "zone": "Use a Home Assistant zone"
+        },
+        "title": "Choose a location source"
+      },
+      "zone": {
+        "data": {
+          "zone": "Zone"
+        },
+        "data_description": {
+          "zone": "Use the current coordinates of this zone."
+        },
+        "description": "Use the current coordinates of a Home Assistant zone. Later changes to the zone will not change the weather location.",
+        "title": "Choose a zone"
       }
     }
   }

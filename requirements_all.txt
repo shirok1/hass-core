@@ -3512,7 +3512,7 @@ wyoming==1.10.2
 xiaomi-ble==1.16.1
 
 # homeassistant.components.xiaomi_weather
-xiaomi-weather==0.1.0
+xiaomi-weather==0.2.0
 
 # homeassistant.components.knx
 xknx==4.0.0
