@@ -296,6 +296,21 @@ async def test_forecast_subscription(
     assert result["success"]
     initial = await ws_client.receive_json()
     assert initial["type"] == "event"
+
+    payload["minutely"] = {"precipitation": {"value": [0.03, 0.5]}}
+    payload["forecastDaily"]["aqi"] = {"value": [22, 24]}
+    payload["forecastHourly"]["aqi"] = {"value": [23, 25]}
+    payload["current"]["temperature"]["value"] = "22"
+    client.get_weather.return_value = parse_weather(payload)
+    freezer.tick(timedelta(minutes=16))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+    state = hass.states.get(ENTITY_ID)
+    assert state is not None
+    assert state.attributes["temperature"] == 22
+    await ws_client.send_json_auto_id({"type": "ping"})
+    assert (await ws_client.receive_json())["type"] == "pong"
+
     payload["forecastDaily"]["temperature"]["value"][0]["from"] = "30"
     payload["forecastHourly"]["temperature"]["value"][0] = "30"
     client.get_weather.return_value = parse_weather(payload)
@@ -306,6 +321,43 @@ async def test_forecast_subscription(
     assert updated["id"] == result["id"]
     assert updated["type"] == "event"
     assert updated["event"]["forecast"][0]["temperature"] == 30
+    assert client.get_weather.await_count == 3
+
+
+async def test_independent_forecast_updates(
+    hass: HomeAssistant,
+    client: MagicMock,
+    entry: MockConfigEntry,
+    payload: dict[str, Any],
+    freezer: FrozenDateTimeFactory,
+    hass_ws_client: WebSocketGenerator,
+) -> None:
+    """Changing daily rain probability only updates the daily subscription."""
+    entry.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+    ws_client = await hass_ws_client(hass)
+    for forecast_type in ("daily", "twice_daily", "hourly"):
+        await ws_client.send_json_auto_id(
+            {
+                "type": "weather/subscribe_forecast",
+                "forecast_type": forecast_type,
+                "entity_id": ENTITY_ID,
+            }
+        )
+        assert (await ws_client.receive_json())["success"]
+        assert (await ws_client.receive_json())["event"]["type"] == forecast_type
+
+    payload["forecastDaily"]["precipitationProbability"]["value"][0] = "75"
+    client.get_weather.return_value = parse_weather(payload)
+    freezer.tick(timedelta(minutes=16))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+    await ws_client.send_json_auto_id({"type": "ping"})
+    updated = await ws_client.receive_json()
+    assert updated["event"]["type"] == "daily"
+    assert updated["event"]["forecast"][0]["precipitation_probability"] == 75
+    assert (await ws_client.receive_json())["type"] == "pong"
     assert client.get_weather.await_count == 2
 
 

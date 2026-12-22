@@ -1,14 +1,14 @@
 """Present Xiaomi observations and forecasts using Home Assistant units."""
 
 from datetime import UTC, datetime, timedelta
-from typing import override
+from typing import Literal, override
 from zoneinfo import ZoneInfo
 
 from xiaomi_weather import DailyForecastEntry, Measurement, WeatherData
 
 from homeassistant.components.weather import (
+    CoordinatorWeatherEntity,
     Forecast,
-    SingleCoordinatorWeatherEntity,
     WeatherEntityFeature,
 )
 from homeassistant.const import (
@@ -19,12 +19,15 @@ from homeassistant.const import (
 )
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
+from homeassistant.util.json import JsonValueType
 
 from .const import CONDITIONS
 from .coordinator import XiaomiWeatherConfigEntry, XiaomiWeatherCoordinator
 from .entity import XiaomiWeatherEntity
 
 PARALLEL_UPDATES = 0
+
+type ForecastType = Literal["daily", "hourly", "twice_daily"]
 
 
 async def async_setup_entry(
@@ -69,7 +72,7 @@ def _daily_wind(forecast: Forecast, day: DailyForecastEntry, daytime: bool) -> N
 
 
 class XiaomiWeather(
-    XiaomiWeatherEntity, SingleCoordinatorWeatherEntity[XiaomiWeatherCoordinator]
+    XiaomiWeatherEntity, CoordinatorWeatherEntity[XiaomiWeatherCoordinator]
 ):
     """Represent Xiaomi Weather for one city."""
 
@@ -88,6 +91,46 @@ class XiaomiWeather(
     def __init__(self, entry: XiaomiWeatherConfigEntry) -> None:
         """Initialize the weather entity."""
         super().__init__(entry, "weather")
+        self._subscribed_forecasts: dict[ForecastType, list[JsonValueType]] = {}
+
+    def _subscriber_forecast(self, forecast_type: ForecastType) -> list[JsonValueType]:
+        """Compare forecasts in the same units and precision as the subscriber."""
+        build = {
+            "daily": self._async_forecast_daily,
+            "hourly": self._async_forecast_hourly,
+            "twice_daily": self._async_forecast_twice_daily,
+        }[forecast_type]
+        return self._convert_forecast(build())
+
+    @callback
+    @override
+    def _async_subscription_started(self, forecast_type: ForecastType) -> None:
+        """Remember the initial forecast sent by the websocket API."""
+        self._subscribed_forecasts[forecast_type] = self._subscriber_forecast(
+            forecast_type
+        )
+
+    @callback
+    @override
+    def _async_subscription_ended(self, forecast_type: ForecastType) -> None:
+        """Stop comparing forecasts after the last subscriber leaves."""
+        del self._subscribed_forecasts[forecast_type]
+
+    @callback
+    @override
+    def _handle_coordinator_update(self) -> None:
+        """Notify only subscribers whose forecast changed."""
+        super()._handle_coordinator_update()
+        changed: list[ForecastType] = []
+        for kind, previous in self._subscribed_forecasts.items():
+            forecast = self._subscriber_forecast(kind)
+            if forecast != previous:
+                self._subscribed_forecasts[kind] = forecast
+                changed.append(kind)
+        if changed:
+            self.coordinator.config_entry.async_create_task(
+                self.hass, self.async_update_listeners(changed)
+            )
 
     @property
     @override
