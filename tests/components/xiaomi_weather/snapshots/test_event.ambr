@@ -1,0 +1,38 @@
+# serializer version: 1
+# name: test_new_bulletins
+  list([
+    dict({
+      'alert_id': 'fog',
+      'defense': list([
+      ]),
+      'detail': None,
+      <EventEntityStateAttribute.EVENT_TYPE: 'event_type'>: 'new_alert',
+      <EventEntityCapabilityAttribute.EVENT_TYPES: 'event_types'>: list([
+        'new_alert',
+      ]),
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Beijing Weather alert',
+      'level': None,
+      'location_key': None,
+      'published_at': None,
+      'title': None,
+      'type': None,
+    }),
+    dict({
+      'alert_id': 'wind',
+      'defense': list([
+        '注意防风。',
+      ]),
+      'detail': '预计未来24小时内有大风。',
+      <EventEntityStateAttribute.EVENT_TYPE: 'event_type'>: 'new_alert',
+      <EventEntityCapabilityAttribute.EVENT_TYPES: 'event_types'>: list([
+        'new_alert',
+      ]),
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Beijing Weather alert',
+      'level': '蓝色',
+      'location_key': 'weathercn:101010100',
+      'published_at': '2026-12-17T16:00:00+08:00',
+      'title': '大风蓝色预警',
+      'type': '大风',
+    }),
+  ])
+# ---

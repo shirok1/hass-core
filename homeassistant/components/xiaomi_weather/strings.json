@@ -34,5 +34,19 @@
         "title": "Choose a location"
       }
     }
+  },
+  "entity": {
+    "event": {
+      "weather_alert": {
+        "name": "Weather alert",
+        "state_attributes": {
+          "event_type": {
+            "state": {
+              "new_alert": "New weather alert"
+            }
+          }
+        }
+      }
+    }
   }
 }
